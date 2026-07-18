@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>CNN Handwritten Digit Recognition (0-9)</title>
+    <style>
+        body { font-family: Arial, sans-serif; text-align: center; margin-top: 50px; background: #f0f2f5; }
+        #canvas { border: 2px solid #333; background: black; cursor: crosshair; box-shadow: 0 4px 8px rgba(0,0,0,0.2); border-radius: 8px; }
+        .controls { margin-top: 20px; }
+        button { padding: 10px 20px; font-size: 16px; cursor: pointer; background: #007bff; color: white; border: none; border-radius: 4px; margin: 0 10px; }
+        button:hover { background: #0056b3; }
+        #clearBtn { background: #dc3545; }
+        #clearBtn:hover { background: #bd2130; }
+        #result { margin-top: 30px; font-size: 48px; font-weight: bold; color: #28a745; }
+    </style>
+</head>
+<body>
+
+    <h1>CNN Digit Recognition Canvas</h1>
+    <p style="color:#666;">Draw larger; the algorithm will auto-crop and center your input.</p>
+    <canvas id="canvas" width="280" height="280"></canvas>
+    
+    <div class="controls">
+        <button id="clearBtn" onclick="clearCanvas()">Clear Canvas</button>
+        <button onclick="predict()">Recognize Digit</button>
+    </div>
+
+    <div id="result">Awaiting input...</div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        let isDrawing = false;
+
+        function initCanvas() {
+            ctx.fillStyle = "black";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.lineWidth = 24;
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
+            ctx.strokeStyle = "white";
+            ctx.filter = "none";
+        }
+        initCanvas();
+
+        canvas.addEventListener('mousedown', (e) => {
+            isDrawing = true;
+            ctx.filter = "none";
+            ctx.beginPath();
+            const rect = canvas.getBoundingClientRect();
+            ctx.moveTo(e.clientX - rect.left, e.clientY - rect.top);
+        });
+
+        canvas.addEventListener('mousemove', draw);
+        
+        window.addEventListener('mouseup', () => {
+            if (!isDrawing) return;
+            isDrawing = false;
+            ctx.filter = "blur(1px)";
+            ctx.drawImage(canvas, 0, 0);
+            ctx.filter = "none";
+        });
+
+        function draw(e) {
+            if (!isDrawing) return;
+            const rect = canvas.getBoundingClientRect();
+            ctx.lineTo(e.clientX - rect.left, e.clientY - rect.top);
+            ctx.stroke();
+        }
+
+        function clearCanvas() {
+            initCanvas();
+            document.getElementById('result').innerText = "Awaiting input...";
+        }
+
+        function getBoundingBox() {
+            const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            let minX = canvas.width, minY = canvas.height, maxX = -1, maxY = -1;
+            let hasPixel = false;
+            for (let y = 0; y < canvas.height; y++) {
+                for (let x = 0; x < canvas.width; x++) {
+                    if (imgData.data[(y * canvas.width + x) * 4] > 20) {
+                        if (x < minX) minX = x;
+                        if (y < minY) minY = y;
+                        if (x > maxX) maxX = x;
+                        if (y > maxY) maxY = y;
+                        hasPixel = true;
+                    }
+                }
+            }
+            return hasPixel ? { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 } : null;
+        }
+
+        function predict() {
+            const box = getBoundingBox();
+            if (!box) {
+                alert("Please draw a digit first!");
+                return;
+            }
+
+            const cropCanvas = document.createElement('canvas');
+            cropCanvas.width = box.w;
+            cropCanvas.height = box.h;
+            cropCanvas.getContext('2d').putImageData(ctx.getImageData(box.x, box.y, box.w, box.h), 0, 0);
+
+            const centerCanvas = document.createElement('canvas');
+            centerCanvas.width = 280;
+            centerCanvas.height = 280;
+            const cCtx = centerCanvas.getContext('2d');
+            cCtx.fillStyle = "black";
+            cCtx.fillRect(0, 0, 280, 280);
+
+            const size = Math.max(box.w, box.h);
+            const scale = 200 / size;
+            const nw = box.w * scale;
+            const nh = box.h * scale;
+            cCtx.drawImage(cropCanvas, (280 - nw) / 2, (280 - nh) / 2, nw, nh);
+
+            const tempCanvas = document.createElement('canvas');
+            tempCanvas.width = 28;
+            tempCanvas.height = 28;
+            const tempCtx = tempCanvas.getContext('2d');
+            tempCtx.drawImage(centerCanvas, 0, 0, 28, 28);
+            
+            const finalData = tempCtx.getImageData(0, 0, 28, 28).data;
+            const pixelArray = [];
+            for (let i = 0; i < finalData.length; i += 4) {
+                pixelArray.push(finalData[i]); 
+            }
+
+            document.getElementById('result').innerText = "Processing...";
+
+            fetch('http://127.0.0.1:9000/predict', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ image: pixelArray })
+            })
+            .then(res => {
+                if (!res.ok) throw new Error();
+                return res.json();
+            })
+            .then(data => {
+                document.getElementById('result').innerText = `Prediction: ${data.prediction}`;
+            })
+            .catch((err) => {
+                console.error("📢 Debugging error output ->", err);
+                document.getElementById('result').innerText = "Error";
+            });
+        }
+    </script>
+</body>
+</html>
